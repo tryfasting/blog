@@ -8,14 +8,14 @@ import { checkDeskFile, scanDesk } from '../src/blog/desk.ts';
 const root = mkdtempSync(join(tmpdir(), 'desk-scan-'));
 after(() => rmSync(root, { recursive: true, force: true }));
 
-const post = (title: string) => `---\ntitle: ${title}\ndate: 2026-10-20\ndescription: d\n---\n본문\n`;
+const post = (title: string, date = '2026-10-20') => `---\ntitle: ${title}\ndate: ${date}\ndescription: d\n---\n본문\n`;
 function write(path: string, text: string): void {
   mkdirSync(join(root, path, '..'), { recursive: true });
   writeFileSync(join(root, path), text);
 }
 
-write('posts/2026-10-16-blog-opened.md', post('열었습니다'));
-write('desk/2026-10-16-blog-opened.md', post('열었습니다 (원본)'));
+write('posts/2026-10-16-blog-opened.md', post('열었습니다', '2026-10-16'));
+write('desk/2026-10-16-blog-opened.md', post('열었습니다 (원본)', '2026-10-16'));
 write('desk/python/2026-10-20-uv-basics.md', post('uv'));
 write('desk/메모.md', '메모\n');
 write('desk/.obsidian/2026-10-20-hidden.md', post('hidden'));

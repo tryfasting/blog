@@ -18,7 +18,7 @@ export interface ManuscriptContext {
 const fileNamePattern = /^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
 const reservedSlugs = new Set(['tags']);
 // Same frontmatter block Astro reads (@astrojs/internal-helpers parseFrontmatter), YAML form only.
-const frontmatterPattern = /(?:^﻿?|^\s*\n)---([\s\S]*?\n)---/;
+const frontmatterPattern = /(?:^\uFEFF?|^\s*\n)---([\s\S]*?\n)---/;
 const isoDayPattern = /^\d{4}-\d{2}-\d{2}$/;
 const markdownImagePattern = /!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g;
 
@@ -47,7 +47,7 @@ export function findManuscriptProblems(file: ManuscriptFile, context: Manuscript
 
   const problems = [
     ...textField(fields, 'title'),
-    ...dateField(fields.date),
+    ...dateField(fields.date, fileName.slice(0, 10)),
     ...textField(fields, 'description'),
     ...optionalFields(fields),
   ];
@@ -65,12 +65,19 @@ function textField(fields: Record<string, unknown>, name: string): string[] {
   return typeof value === 'string' ? [] : [`${name}은 글자여야 함`];
 }
 
-function dateField(value: unknown): string[] {
+function dateField(value: unknown, fileDate: string): string[] {
   if (value === undefined || value === null) return ['date 없음'];
   // js-yaml turns an unquoted 2026-10-20 into a Date; a quoted one stays a string.
-  if (value instanceof Date && !Number.isNaN(value.getTime())) return [];
-  if (typeof value === 'string' && isoDayPattern.test(value) && !Number.isNaN(Date.parse(value))) return [];
-  return typeof value === 'string' ? [`date 형식 오류: ${value} (YYYY-MM-DD여야 함)`] : ['date 형식 오류: YYYY-MM-DD여야 함'];
+  const written =
+    value instanceof Date && !Number.isNaN(value.getTime())
+      ? value.toISOString().slice(0, 10)
+      : typeof value === 'string' && isoDayPattern.test(value) && !Number.isNaN(Date.parse(value))
+        ? value
+        : undefined;
+  if (written === undefined) {
+    return typeof value === 'string' ? [`date 형식 오류: ${value} (YYYY-MM-DD여야 함)`] : ['date 형식 오류: YYYY-MM-DD여야 함'];
+  }
+  return written === fileDate ? [] : [`date 불일치: 본문 ${written} ≠ 파일명 ${fileDate}`];
 }
 
 function optionalFields(fields: Record<string, unknown>): string[] {

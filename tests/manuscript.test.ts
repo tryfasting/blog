@@ -88,3 +88,9 @@ test('web images and image paths with spaces are handled', () => {
   check('desk/2026-10-20-uv-basics.md', text, context({ fileExists: (p) => (seen.push(p), true) }));
   assert.deepEqual(seen, ['desk/images/my shot.png']);
 });
+
+test('the frontmatter date must match the YYYY-MM-DD prefix of the file name', () => {
+  assert.deepEqual(check('desk/2026-10-30-uv-basics.md', valid), [
+    'date 불일치: 본문 2026-10-20 ≠ 파일명 2026-10-30',
+  ]);
+});
