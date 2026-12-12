@@ -4,11 +4,12 @@
 # ///
 """Publish tool for the blog: register a manuscript from desk/ and follow it to the live site.
 
-    uv run scripts/publish.py                         window (same as double-clicking publish.cmd)
-    uv run scripts/publish.py list                    manuscripts and their status
-    uv run scripts/publish.py preview <manuscript>    open it in `npm run dev`
-    uv run scripts/publish.py publish <manuscript>    register (or update) it
-    uv run scripts/publish.py remove <slug>           take a registered post off the site
+    uv run scripts/publish.py                                  window (same as double-clicking publish.cmd)
+    uv run scripts/publish.py list                             manuscripts and their status
+    uv run scripts/publish.py preview <manuscript>...          open one or more in local dev server
+    uv run scripts/publish.py preview --stop                   stop the background local dev server
+    uv run scripts/publish.py publish <manuscript>...          register (or update) one or more in one batch
+    uv run scripts/publish.py remove <slug>                    take a registered post off the site
 
 Runs only code: the manuscript check, npm, git and the GitHub API. Logs go to logs/publish/.
 """
@@ -19,7 +20,15 @@ import argparse
 import sys
 from pathlib import Path
 
-from blog_publish.pipeline import Event, StepError, list_manuscripts, preview, publish, remove
+from blog_publish.pipeline import (
+    Event,
+    StepError,
+    list_manuscripts,
+    preview_many,
+    publish_many,
+    remove,
+    stop_dev_server,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -41,10 +50,11 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="desk/ 원고 등록 도구")
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("list", help="원고 목록과 상태")
-    preview_args = commands.add_parser("preview", help="npm run dev에서 원고 보기")
-    preview_args.add_argument("manuscript")
-    publish_args = commands.add_parser("publish", help="원고 등록(이미 등록된 글이면 갱신)")
-    publish_args.add_argument("manuscript")
+    preview_args = commands.add_parser("preview", help="로컬 dev 서버에서 원고 미리보기")
+    preview_args.add_argument("manuscripts", nargs="*", help="미리볼 원고 경로(여러 개 가능)")
+    preview_args.add_argument("--stop", action="store_true", help="실행 중인 로컬 미리보기 서버 중지")
+    publish_args = commands.add_parser("publish", help="원고 등록(여러 개를 한 번에 일괄 등록)")
+    publish_args.add_argument("manuscripts", nargs="+", help="등록할 원고 경로(여러 개 가능)")
     remove_args = commands.add_parser("remove", help="등록된 글 내리기")
     remove_args.add_argument("slug")
     for sub in (publish_args, remove_args):
@@ -68,20 +78,34 @@ def main(argv: list[str]) -> int:
             print(f"제외       {entry['path']}: {'; '.join(entry['problems'])}")
         return 0
     if args.command == "preview":
+        if args.stop:
+            stop_dev_server(ROOT)
+            print("로컬 미리보기 서버를 중지했습니다.")
+            return 0
+        if not args.manuscripts:
+            print("미리볼 원고 경로를 지정하거나 --stop을 사용하세요.")
+            return 1
         try:
-            preview(ROOT, args.manuscript, print_event, open_browser=not args.no_browser)
+            preview_many(ROOT, args.manuscripts, print_event, open_browser=not args.no_browser)
         except StepError as error:
             print(error.message)
             return 1
         return 0
     if args.command == "publish":
-        if not ask(f"{args.manuscript}을(를) 블로그에 공개합니다. 진행할까요?", args.yes):
+        if len(args.manuscripts) == 1:
+            prompt = f"{args.manuscripts[0]}을(를) 블로그에 공개합니다. 진행할까요?"
+        else:
+            listed = "\n".join(f"- {path}" for path in args.manuscripts)
+            prompt = f"{len(args.manuscripts)}개 원고를 블로그에 일괄 공개합니다:\n{listed}\n진행할까요?"
+        if not ask(prompt, args.yes):
             return 1
-        outcome = publish(
+        outcome = publish_many(
             ROOT,
-            args.manuscript,
+            args.manuscripts,
             print_event,
-            confirm_update=lambda post: ask(f"이미 등록된 글({post})을 이 원고로 갱신할까요?", args.yes),
+            confirm_update=lambda posts: ask(
+                f"이미 등록된 글({', '.join(posts)})을 이 원고 내용으로 갱신할까요?", args.yes
+            ),
             open_browser=not args.no_browser,
         )
     else:

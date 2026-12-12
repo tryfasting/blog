@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import PurePosixPath
@@ -73,6 +74,23 @@ def plan_placement(manuscript_path: str, text: str) -> Placement:
 
 def commit_message(slug: str, action: Action) -> str:
     return f"post: {slug}" if action == "add" else f"post: {action} {slug}"
+
+
+def batch_commit_message(items: Sequence[tuple[str, Action]]) -> str:
+    """One post keeps the single-post subject; multiple posts summarize count in subject and list all in body."""
+    if not items:
+        raise ValueError("커밋할 원고가 없음")
+    if len(items) == 1:
+        slug, action = items[0]
+        return commit_message(slug, action)
+    lines = [f"- {action}: {slug}" for slug, action in items]
+    return f"post: {len(items)} posts\n\n" + "\n".join(lines)
+
+
+def batch_log_slug(slugs: Sequence[str]) -> str:
+    if not slugs:
+        raise ValueError("로그 이름을 만들 원고가 없음")
+    return slugs[0] if len(slugs) == 1 else f"batch-{len(slugs)}posts"
 
 
 def log_file_name(started: datetime, slug: str) -> str:

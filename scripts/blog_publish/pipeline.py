@@ -15,7 +15,8 @@ import time
 import urllib.error
 import urllib.request
 import webbrowser
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -23,6 +24,8 @@ from pathlib import Path
 
 from .rules import (
     Action,
+    batch_commit_message,
+    batch_log_slug,
     commit_message,
     github_repo,
     log_file_name,
@@ -67,10 +70,20 @@ class Outcome:
     slug: str
     log: Path
     url: str = ""
+    slugs: tuple[str, ...] = ()
+    urls: tuple[str, ...] = ()
     failed_step: str = ""
     message: str = ""
     commit: str = ""
     actions_run: str = ""
+
+
+@dataclass
+class DevServerState:
+    """Tracks the local Astro dev server started for previews so repeated clicks open instantly."""
+
+    started_by_tool: bool = False
+    included_snapshot: tuple[str, ...] = ()
 
 
 @dataclass
@@ -155,6 +168,7 @@ class Run:
         record = {
             "startedAt": self.started.isoformat(timespec="seconds"),
             "slug": outcome.slug,
+            "slugs": list(outcome.slugs) if outcome.slugs else [outcome.slug],
             "action": action,
             "ok": outcome.ok,
             "failedStep": outcome.failed_step,
@@ -162,6 +176,7 @@ class Run:
             "commit": outcome.commit,
             "actionsRun": outcome.actions_run,
             "url": outcome.url,
+            "urls": list(outcome.urls) if outcome.urls else ([outcome.url] if outcome.url else []),
             "seconds": round((datetime.now(KST) - self.started).total_seconds(), 1),
             "log": self.log_path.name,
         }
@@ -218,7 +233,7 @@ def preflight(run: Run) -> None:
         raise StepError("preflight", f"원격과 어긋남: push 안 한 커밋 {ahead}개, 받지 않은 커밋 {behind}개")
 
 
-def wait_for_actions(run: Run, sha: str, timeout: float = 900) -> str:
+def wait_for_actions(run: Run, sha: str, timeout: float = 900, poll_interval: float = 5.0) -> str:
     repo = github_repo(run.cmd("actions", "git", "remote", "get-url", "origin").stdout.strip())
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -244,7 +259,7 @@ def wait_for_actions(run: Run, sha: str, timeout: float = 900) -> str:
                 )
             return current["html_url"]
         run.log("Actions 진행 중…" if runs else "Actions 실행을 기다리는 중…")
-        time.sleep(10)
+        time.sleep(poll_interval)
     raise StepError("actions", f"{timeout // 60:.0f}분 안에 Actions가 끝나지 않음")
 
 
@@ -257,6 +272,17 @@ def wait_for_url(run: Run, step: str, url: str, expect: int, timeout: float = 30
             return
         time.sleep(10)
     raise StepError(step, f"{url}가 {timeout // 60:.0f}분 안에 {expect}가 되지 않음")
+
+
+def wait_for_urls(run: Run, step: str, urls: Sequence[str], expect: int, timeout: float = 300) -> None:
+    if len(urls) <= 1:
+        for url in urls:
+            wait_for_url(run, step, url, expect, timeout=timeout)
+        return
+    with ThreadPoolExecutor(max_workers=min(len(urls), 4)) as pool:
+        futures = [pool.submit(wait_for_url, run, step, url, expect, timeout) for url in urls]
+        for future in futures:
+            future.result()
 
 
 def fetch_json(url: str) -> dict:
@@ -277,18 +303,22 @@ def http_status(url: str) -> int:
         return 0
 
 
-def publish(
+def publish_many(
     root: Path,
-    manuscript: str,
+    manuscripts: Sequence[str],
     on_event: Callable[[Event], None],
-    confirm_update: Callable[[str], bool],
+    confirm_update: Callable[[list[str]], bool],
     open_browser: bool = True,
 ) -> Outcome:
-    """Registers one manuscript (or updates its post) and follows it to the live site."""
-    slug = slug_from_filename(Path(manuscript).name)
-    run = Run(root, slug, on_event)
-    outcome = Outcome(ok=False, slug=slug, log=run.log_path)
-    action: Action = "add"
+    """Registers one or more manuscripts in a single build/commit/push/actions batch."""
+    unique = list(dict.fromkeys(manuscripts))
+    if not unique:
+        raise ValueError("등록할 원고가 없음")
+    slugs = tuple(slug_from_filename(Path(item).name) for item in unique)
+    log_slug = batch_log_slug(slugs)
+    run = Run(root, log_slug, on_event)
+    outcome = Outcome(ok=False, slug=log_slug, slugs=slugs, log=run.log_path)
+    summary_action: Action = "add"
     undo = Undo()
     # Rollback only touches posts/ once this run has started changing it, never the owner's own edits.
     changed_posts = False
@@ -296,42 +326,61 @@ def publish(
     try:
         with run.step("preflight"):
             preflight(run)
+        validated: list[tuple[str, str, Action]] = []
         with run.step("validate"):
-            check = check_manuscript(root, manuscript)
-            run.log(json.dumps(check, ensure_ascii=False))
-            if check["status"] == "excluded":
-                raise StepError("validate", "원고 검사 실패:\n" + "\n".join(check["problems"]))
-            if check["status"] == "registered":
-                if not confirm_update(check["post"]):
-                    raise UpdateDeclinedError()
-                action = "update"
-            manuscript = check["path"]
+            problems: list[str] = []
+            registered_posts: list[str] = []
+            checks: list[dict] = []
+            for manuscript in unique:
+                check = check_manuscript(root, manuscript)
+                run.log(json.dumps(check, ensure_ascii=False))
+                checks.append(check)
+                if check["status"] == "excluded":
+                    problems.append(f"{manuscript}: " + "; ".join(check["problems"]))
+                elif check["status"] == "registered":
+                    registered_posts.append(check["post"])
+            if problems:
+                raise StepError("validate", "원고 검사 실패:\n" + "\n".join(problems))
+            if registered_posts and not confirm_update(registered_posts):
+                raise UpdateDeclinedError()
+            for check in checks:
+                path = check["path"]
+                slug = slug_from_filename(Path(path).name)
+                item_action: Action = "update" if check["status"] == "registered" else "add"
+                validated.append((path, slug, item_action))
+            outcome.slugs = tuple(slug for _, slug, _ in validated)
+            if len(validated) == 1:
+                summary_action = validated[0][2]
+            elif all(item_action == "update" for _, _, item_action in validated):
+                summary_action = "update"
         with run.step("place"):
             changed_posts = True
-            text = (root / manuscript).read_text(encoding="utf-8")
-            plan = plan_placement(manuscript, text)
-            images_dir = root / "posts" / "images" / slug
-            if action == "update" and images_dir.exists():
-                for old in images_dir.iterdir():
-                    undo.remember(old)
-                    old.unlink()
-            post_path = root / plan.post_path
-            undo.remember(post_path)
-            post_path.write_text(plan.text, encoding="utf-8", newline="")
-            for image in plan.images:
-                target = root / image.target
-                undo.remember(target)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(root / image.source, target)
-            run.log(f"{plan.post_path}, 이미지 {len(plan.images)}개")
+            for manuscript_path, slug, item_action in validated:
+                text = (root / manuscript_path).read_text(encoding="utf-8")
+                plan = plan_placement(manuscript_path, text)
+                images_dir = root / "posts" / "images" / slug
+                if item_action == "update" and images_dir.exists():
+                    for old in images_dir.iterdir():
+                        undo.remember(old)
+                        old.unlink()
+                post_path = root / plan.post_path
+                undo.remember(post_path)
+                post_path.write_text(plan.text, encoding="utf-8", newline="")
+                for image in plan.images:
+                    target = root / image.target
+                    undo.remember(target)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(root / image.source, target)
+                run.log(f"{plan.post_path}, 이미지 {len(plan.images)}개")
         with run.step("build"):
             run.cmd("build", NPM, "run", "build")
         with run.step("commit"):
-            # preflight made sure posts/ had no other changes, so this stages only this post and its images.
+            # preflight made sure posts/ had no other changes, so this stages only this batch.
             run.cmd("commit", "git", "add", "-A", "--", "posts")
             if run.cmd("commit", "git", "diff", "--cached", "--quiet", check=False).returncode == 0:
                 raise StepError("commit", "이미 등록된 글과 내용이 같아 바꿀 것이 없음")
-            run.cmd("commit", "git", "commit", "-q", "-m", commit_message(slug, action))
+            message = batch_commit_message([(slug, item_action) for _, slug, item_action in validated])
+            run.cmd("commit", "git", "commit", "-q", "-m", message)
             outcome.commit = run.cmd("commit", "git", "rev-parse", "HEAD").stdout.strip()
         with run.step("push"):
             try:
@@ -344,9 +393,13 @@ def publish(
         with run.step("actions"):
             outcome.actions_run = wait_for_actions(run, outcome.commit)
         with run.step("live"):
-            outcome.url = post_url(SITE, slug)
-            wait_for_url(run, "live", outcome.url, 200)
-            run.log(f"RSS에 새 글 있음: {f'/blog/{slug}/' in fetch_text(SITE + 'rss.xml')}")
+            urls = tuple(post_url(SITE, slug) for slug in outcome.slugs)
+            outcome.urls = urls
+            outcome.url = urls[0] if len(urls) == 1 else SITE
+            wait_for_urls(run, "live", urls, 200)
+            rss = fetch_text(SITE + "rss.xml")
+            for slug in outcome.slugs:
+                run.log(f"RSS에 새 글 있음({slug}): {f'/blog/{slug}/' in rss}")
             if open_browser:
                 webbrowser.open(outcome.url)
         outcome.ok = True
@@ -363,8 +416,25 @@ def publish(
             run.log("push 전에 실패해 이번 실행이 바꾼 파일을 모두 되돌림")
         else:
             run.log("push 뒤에 실패함. 사이트는 마지막 성공 배포 상태로 남아 있음")
-    run.summary(outcome, action)
+    run.summary(outcome, summary_action)
     return outcome
+
+
+def publish(
+    root: Path,
+    manuscript: str,
+    on_event: Callable[[Event], None],
+    confirm_update: Callable[[str], bool],
+    open_browser: bool = True,
+) -> Outcome:
+    """Registers one manuscript (or updates its post) and follows it to the live site."""
+    return publish_many(
+        root,
+        [manuscript],
+        on_event,
+        confirm_update=lambda posts: confirm_update(posts[0]),
+        open_browser=open_browser,
+    )
 
 
 def remove(root: Path, slug: str, on_event: Callable[[Event], None], open_browser: bool = True) -> Outcome:
@@ -426,27 +496,102 @@ def remove(root: Path, slug: str, on_event: Callable[[Event], None], open_browse
     return outcome
 
 
-def preview(root: Path, manuscript: str, on_event: Callable[[Event], None], open_browser: bool = True) -> str:
-    """Restarts `npm run dev` (it scans desk/ only when it starts) and opens the manuscript's page."""
-    check = check_manuscript(root, manuscript)
-    if check["status"] == "excluded":
-        raise StepError("validate", "원고 검사 실패:\n" + "\n".join(check["problems"]))
-    slug = slug_from_filename(Path(check["path"]).name)
+def ensure_dev_server(
+    root: Path,
+    state: DevServerState,
+    on_event: Callable[[Event], None],
+    timeout: float = 60.0,
+) -> bool:
+    """Ensures the Astro 7 background dev server is running with the current desk/ file list.
+
+    Returns True if the server was (re)started, False if the existing server was reused.
+    """
+    current = tuple(sorted(list_manuscripts(root)["included"]))
+    if http_status(DEV_URL) == 200 and state.included_snapshot == current:
+        return False
+    on_event(Event("log", text="로컬 미리보기 서버를 시작하는 중…"))
     subprocess.run([NPX, "astro", "dev", "stop"], cwd=root, capture_output=True)
-    subprocess.run([NPM, "run", "dev"], cwd=root, capture_output=True)
-    url = f"{DEV_URL}{slug}/"
-    deadline = time.monotonic() + 90
-    while time.monotonic() < deadline and http_status(url) != 200:
-        time.sleep(2)
-    on_event(
-        Event(
-            "log",
-            text=f"미리보기: {url}" + (" (등록된 글이 보임)" if check["status"] == "registered" else ""),
-        )
+    started = subprocess.run(
+        [NPX, "astro", "dev", "--host", "127.0.0.1", "--background"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     )
-    if open_browser:
-        webbrowser.open(url)
-    return url
+    if started.returncode != 0:
+        detail = (started.stderr or started.stdout).strip()
+        raise StepError("preview", f"로컬 미리보기 서버를 시작하지 못함: {detail}")
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and http_status(DEV_URL) != 200:
+        time.sleep(0.5)
+    if http_status(DEV_URL) != 200:
+        raise StepError("preview", f"로컬 미리보기 서버가 {timeout:.0f}초 안에 응답하지 않음")
+    state.started_by_tool = True
+    state.included_snapshot = current
+    return True
+
+
+def stop_dev_server(root: Path, state: DevServerState | None = None) -> None:
+    """Stops the background Astro dev server."""
+    if state is not None and not state.started_by_tool:
+        return
+    subprocess.run([NPX, "astro", "dev", "stop"], cwd=root, capture_output=True)
+    if state is not None:
+        state.started_by_tool = False
+        state.included_snapshot = ()
+
+
+def preview_many(
+    root: Path,
+    manuscripts: Sequence[str],
+    on_event: Callable[[Event], None],
+    open_browser: bool = True,
+    server_state: DevServerState | None = None,
+) -> list[str]:
+    """Opens one or more manuscripts in the local Astro dev server."""
+    unique = list(dict.fromkeys(manuscripts))
+    if not unique:
+        raise StepError("validate", "미리볼 원고를 먼저 고르세요.")
+    checks: list[dict] = []
+    problems: list[str] = []
+    for manuscript in unique:
+        check = check_manuscript(root, manuscript)
+        if check["status"] == "excluded":
+            problems.append(f"{manuscript}: " + "; ".join(check["problems"]))
+        checks.append(check)
+    if problems:
+        raise StepError("validate", "원고 검사 실패:\n" + "\n".join(problems))
+    state = server_state if server_state is not None else DevServerState()
+    ensure_dev_server(root, state, on_event)
+    urls: list[str] = []
+    for check in checks:
+        slug = slug_from_filename(Path(check["path"]).name)
+        url = f"{DEV_URL}{slug}/"
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and http_status(url) != 200:
+            time.sleep(0.5)
+        on_event(
+            Event(
+                "log",
+                text=f"미리보기: {url}" + (" (등록된 글이 보임)" if check["status"] == "registered" else ""),
+            )
+        )
+        if open_browser:
+            webbrowser.open(url)
+        urls.append(url)
+    return urls
+
+
+def preview(
+    root: Path,
+    manuscript: str,
+    on_event: Callable[[Event], None],
+    open_browser: bool = True,
+    server_state: DevServerState | None = None,
+) -> str:
+    """Opens one manuscript in the local Astro dev server."""
+    return preview_many(root, [manuscript], on_event, open_browser=open_browser, server_state=server_state)[0]
 
 
 def fetch_text(url: str) -> str:

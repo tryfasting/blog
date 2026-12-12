@@ -6,6 +6,8 @@ import pytest
 from blog_publish.rules import (
     ImageCopy,
     PlacementError,
+    batch_commit_message,
+    batch_log_slug,
     commit_message,
     github_repo,
     log_file_name,
@@ -95,3 +97,34 @@ def test_post_url_joins_site_and_slug() -> None:
 )
 def test_github_repo_is_read_from_the_remote_url(remote: str) -> None:
     assert github_repo(remote) == "tryfasting/blog"
+
+
+def test_batch_commit_message_matches_single_format_for_one_post() -> None:
+    assert batch_commit_message([("uv-basics", "add")]) == "post: uv-basics"
+    assert batch_commit_message([("uv-basics", "update")]) == "post: update uv-basics"
+
+
+def test_batch_commit_message_lists_every_post_in_body_for_multiple_posts() -> None:
+    message = batch_commit_message(
+        [
+            ("ai-agent-prompt-memo", "add"),
+            ("subtitle-pipeline-bottleneck-and-eval", "update"),
+        ]
+    )
+    assert message == (
+        "post: 2 posts\n\n"
+        "- add: ai-agent-prompt-memo\n"
+        "- update: subtitle-pipeline-bottleneck-and-eval"
+    )
+
+
+def test_batch_commit_message_refuses_empty_list() -> None:
+    with pytest.raises(ValueError, match="커밋할 원고가 없음"):
+        batch_commit_message([])
+
+
+def test_batch_log_slug_uses_slug_for_one_and_batch_count_for_many() -> None:
+    assert batch_log_slug(["uv-basics"]) == "uv-basics"
+    assert batch_log_slug(["a", "b"]) == "batch-2posts"
+    with pytest.raises(ValueError, match="로그 이름을 만들 원고가 없음"):
+        batch_log_slug([])
