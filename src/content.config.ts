@@ -2,6 +2,7 @@ import { defineCollection } from 'astro:content';
 import { glob } from 'astro/loaders';
 import { z } from 'astro/zod';
 import { formatDeskReport, literalGlob, scanDesk, writeDeskLog } from './blog/desk.ts';
+import { POST_KINDS, isValidProjectKey, normalizeRepo } from './blog/lib/related.ts';
 
 // Registered posts live in posts/. URLs use a folder-independent slug (see src/blog/lib/slug.ts).
 // `npm run dev` also previews manuscripts from the git-ignored desk/ writing folder, but only those that
@@ -29,6 +30,16 @@ const posts = defineCollection({
     description: z.string().min(1),
     tags: z.array(z.string().min(1)).default([]),
     draft: z.boolean().default(false),
+    kind: z.enum(POST_KINDS).default('note'),
+    portfolioProject: z
+      .string()
+      .refine((value) => isValidProjectKey(value), 'portfolioProject must be lowercase kebab-case')
+      .optional(),
+    featured: z.boolean().default(false),
+    repo: z
+      .string()
+      .refine((value) => normalizeRepo(value) !== null, 'repo must be owner/repo or a https://github.com/owner/repo URL')
+      .optional(),
   }),
 });
 

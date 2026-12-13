@@ -1,11 +1,20 @@
 import { getCollection, type CollectionEntry } from 'astro:content';
+import { isoDate } from './lib/date.ts';
 import { isDraft, isVisible } from './lib/draft.ts';
+import { buildPortfolioFeed, type PortfolioFeedPayload } from './lib/feed.ts';
 import { readingMinutes } from './lib/reading.ts';
+import {
+  normalizeRepo,
+  relatedByProject,
+  type NormalizedRepo,
+  type PostKind,
+} from './lib/related.ts';
 import { findSlugProblems, slugFromId, tagSlug } from './lib/slug.ts';
 import { joinBase } from './lib/url.ts';
 
 // Pages import everything from this module; the pure helpers live in ./lib so they can be unit-tested without Astro.
 export { formatDate, isoDate } from './lib/date.ts';
+export { POST_KINDS, kindLabel, type NormalizedRepo, type PostKind } from './lib/related.ts';
 export { tagSlug } from './lib/slug.ts';
 export { tagCounts, type TagCount } from './lib/tags.ts';
 export { tocItems, type TocItem } from './lib/toc.ts';
@@ -65,4 +74,66 @@ export function postUrl(post: Post): string {
 
 export function tagUrl(tag: string): string {
   return withBase(`/tags/${tagSlug(tag)}/`);
+}
+
+export function kindUrl(kind: PostKind): string {
+  return withBase(`/kind/${kind}/`);
+}
+
+export function projectUrl(project: string): string {
+  return withBase(`/projects/${project}/`);
+}
+
+/** Portfolio lives at the domain root (`/general/`), outside `/blog/`. */
+export function portfolioAnchorUrl(project: string): string {
+  return `/general/#${project}`;
+}
+
+export function postKind(post: Post): PostKind {
+  return post.data.kind;
+}
+
+export function postProject(post: Post): string | undefined {
+  return post.data.portfolioProject;
+}
+
+export function postRepo(post: Post): NormalizedRepo | null {
+  return post.data.repo ? normalizeRepo(post.data.repo) : null;
+}
+
+export function relatedPosts(current: Post, allPosts: readonly Post[]): Post[] {
+  const indexed = allPosts.map((post) => ({
+    slug: postSlug(post),
+    portfolioProject: post.data.portfolioProject,
+    post,
+  }));
+  const currentEntry = {
+    slug: postSlug(current),
+    portfolioProject: current.data.portfolioProject,
+    post: current,
+  };
+  return relatedByProject(currentEntry, indexed).map((entry) => entry.post);
+}
+
+export function portfolioFeed(posts: readonly Post[]): PortfolioFeedPayload {
+  return buildPortfolioFeed(
+    posts.map((post) => ({
+      slug: postSlug(post),
+      url: postUrl(post),
+      title: post.data.title,
+      description: post.data.description,
+      date: isoDate(post.data.date),
+      kind: post.data.kind,
+      tags: post.data.tags,
+      portfolioProject: post.data.portfolioProject,
+      featured: post.data.featured,
+      repo: post.data.repo,
+      readingMinutes: postReadingMinutes(post),
+    })),
+    {
+      blogUrl: withBase('/'),
+      projectUrl,
+      tagUrl: (slug) => withBase(`/tags/${slug}/`),
+    },
+  );
 }

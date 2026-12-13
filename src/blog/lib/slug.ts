@@ -1,7 +1,7 @@
 const datePrefix = /^\d{4}-\d{2}-\d{2}-/;
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // Slugs that would collide with fixed routes under /blog/.
-const reservedSlugs = new Set(['tags']);
+const reservedSlugs = new Set(['tags', 'kind', 'projects']);
 
 /** A post as the slug check sees it: collection id plus the file path shown in error messages. */
 export interface SlugEntry {
@@ -26,7 +26,9 @@ export function findSlugProblems(entries: readonly SlugEntry[]): string[] {
   for (const { id, source } of entries) {
     const slug = slugFromId(id);
     if (!slugPattern.test(slug) || reservedSlugs.has(slug)) {
-      problems.push(`- invalid slug "${slug}" in ${source} (use YYYY-MM-DD-lowercase-kebab-case.md; "tags" is reserved)`);
+      problems.push(
+        `- invalid slug "${slug}" in ${source} (use YYYY-MM-DD-lowercase-kebab-case.md; "tags", "kind", "projects" are reserved)`,
+      );
     }
     bySlug.set(slug, [...(bySlug.get(slug) ?? []), source]);
   }

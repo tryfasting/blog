@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
 import yaml from 'js-yaml';
+import { isPostKind, isValidProjectKey, normalizeRepo } from './related.ts';
 import { slugFromId } from './slug.ts';
 
 /** A manuscript in desk/: repo-relative POSIX path (e.g. `desk/python/2026-10-20-uv-basics.md`) and its text. */
@@ -16,7 +17,7 @@ export interface ManuscriptContext {
 }
 
 const fileNamePattern = /^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
-const reservedSlugs = new Set(['tags']);
+const reservedSlugs = new Set(['tags', 'kind', 'projects']);
 // Same frontmatter block Astro reads (@astrojs/internal-helpers parseFrontmatter), YAML form only.
 const frontmatterPattern = /(?:^\uFEFF?|^\s*\n)---([\s\S]*?\n)---/;
 const isoDayPattern = /^\d{4}-\d{2}-\d{2}$/;
@@ -82,11 +83,23 @@ function dateField(value: unknown, fileDate: string): string[] {
 
 function optionalFields(fields: Record<string, unknown>): string[] {
   const problems: string[] = [];
-  const { tags, draft } = fields;
+  const { tags, draft, kind, portfolioProject, featured, repo } = fields;
   if (tags !== undefined && !(Array.isArray(tags) && tags.every((tag) => typeof tag === 'string' && tag !== ''))) {
     problems.push('tags는 글자 목록이어야 함 (예: [python, uv])');
   }
   if (draft !== undefined && typeof draft !== 'boolean') problems.push('draft는 true 또는 false여야 함');
+  if (kind !== undefined && !isPostKind(kind)) {
+    problems.push('kind는 project, note, tip 중 하나여야 함');
+  }
+  if (portfolioProject !== undefined && !isValidProjectKey(portfolioProject)) {
+    problems.push('portfolioProject는 영문 소문자·숫자·하이픈 형식이어야 함 (예: smartrouter, duckdb-demo)');
+  }
+  if (featured !== undefined && typeof featured !== 'boolean') {
+    problems.push('featured는 true 또는 false여야 함');
+  }
+  if (repo !== undefined && normalizeRepo(repo) === null) {
+    problems.push('repo는 GitHub 저장소 형식이어야 함 (예: tryfasting/zeroSub 또는 https://github.com/owner/repo)');
+  }
   return problems;
 }
 

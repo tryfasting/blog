@@ -41,11 +41,13 @@ test('findSlugProblems rejects uppercase, Korean, underscores and spaces', () =>
   }
 });
 
-test('findSlugProblems rejects the reserved slug "tags"', () => {
-  const problems = findSlugProblems([{ id: '2026-10-16-tags', source: 'posts/2026-10-16-tags.md' }]);
-  assert.deepEqual(problems, [
-    '- invalid slug "tags" in posts/2026-10-16-tags.md (use YYYY-MM-DD-lowercase-kebab-case.md; "tags" is reserved)',
-  ]);
+test('findSlugProblems rejects the reserved slugs "tags", "kind", and "projects"', () => {
+  for (const slug of ['tags', 'kind', 'projects']) {
+    const problems = findSlugProblems([{ id: `2026-10-16-${slug}`, source: `posts/2026-10-16-${slug}.md` }]);
+    assert.deepEqual(problems, [
+      `- invalid slug "${slug}" in posts/2026-10-16-${slug}.md (use YYYY-MM-DD-lowercase-kebab-case.md; "tags", "kind", "projects" are reserved)`,
+    ]);
+  }
 });
 
 test('findSlugProblems lists every file that shares a slug across folders', () => {

@@ -27,8 +27,10 @@ test('the file name must be YYYY-MM-DD-lowercase-kebab-case.md', () => {
   assert.match(check('desk/2026-10-20-UV-Basics.md', valid)[0], /^파일명 규칙 위반/);
 });
 
-test('the reserved slug "tags" is refused', () => {
+test('the reserved slugs "tags", "kind", and "projects" are refused', () => {
   assert.deepEqual(check('desk/2026-10-20-tags.md', valid), ['예약어라 쓸 수 없는 slug: tags']);
+  assert.deepEqual(check('desk/2026-10-20-kind.md', valid), ['예약어라 쓸 수 없는 slug: kind']);
+  assert.deepEqual(check('desk/2026-10-20-projects.md', valid), ['예약어라 쓸 수 없는 slug: projects']);
 });
 
 test('a note without frontmatter is reported as such', () => {
@@ -92,5 +94,40 @@ test('web images and image paths with spaces are handled', () => {
 test('the frontmatter date must match the YYYY-MM-DD prefix of the file name', () => {
   assert.deepEqual(check('desk/2026-10-30-uv-basics.md', valid), [
     'date 불일치: 본문 2026-10-20 ≠ 파일명 2026-10-30',
+  ]);
+});
+
+test('valid optional portfolio connection fields pass without problems', () => {
+  const text = `---
+title: 자막 파이프라인
+date: 2026-10-20
+description: 요약.
+tags: [python]
+kind: note
+portfolioProject: zerosub
+featured: true
+repo: tryfasting/zeroSub
+---
+본문
+`;
+  assert.deepEqual(check('desk/2026-10-20-zerosub.md', text), []);
+});
+
+test('invalid kind, portfolioProject, featured, and repo are refused with clear messages', () => {
+  const text = `---
+title: t
+date: 2026-10-20
+description: d
+kind: diary
+portfolioProject: Zero_Sub
+featured: yes
+repo: https://evil.example/a/b
+---
+`;
+  assert.deepEqual(check('desk/2026-10-20-note.md', text), [
+    'kind는 project, note, tip 중 하나여야 함',
+    'portfolioProject는 영문 소문자·숫자·하이픈 형식이어야 함 (예: smartrouter, duckdb-demo)',
+    'featured는 true 또는 false여야 함',
+    'repo는 GitHub 저장소 형식이어야 함 (예: tryfasting/zeroSub 또는 https://github.com/owner/repo)',
   ]);
 });
