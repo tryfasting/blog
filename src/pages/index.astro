@@ -1,15 +1,24 @@
 ---
 import BlogLayout from '../blog/BlogLayout.astro';
 import PostList from '../blog/PostList.astro';
-import { getVisiblePosts, withBase } from '../blog/posts';
+import { POST_KINDS, getVisiblePosts, kindLabel, kindUrl, postKind, withBase, type PostKind } from '../blog/posts';
 import { blogDescription, blogTitle } from '../blog/site';
 
 const posts = await getVisiblePosts();
+const counts = Object.fromEntries(
+  POST_KINDS.map((kind) => [kind, posts.filter((post) => postKind(post) === kind).length]),
+) as Record<PostKind, number>;
 ---
 <BlogLayout title={blogTitle} description={blogDescription}>
   <Fragment slot="hero">
     <h1>글 목록</h1>
     <p class="hero-description">{blogDescription}</p>
+    <nav class="kind-filter" aria-label="글 유형 필터">
+      <a href={withBase('/')} aria-current="page">전체 <span class="kind-count">{posts.length}</span></a>
+      {POST_KINDS.map((kind) => (
+        <a href={kindUrl(kind)}>{kindLabel(kind)} <span class="kind-count">{counts[kind]}</span></a>
+      ))}
+    </nav>
   </Fragment>
   <PostList posts={posts} />
   {posts.some((post) => post.data.tags.length > 0) && (

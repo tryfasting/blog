@@ -1,5 +1,17 @@
 ---
-import { formatDate, isoDate, postIsDraft, postUrl, tagUrl, type Post } from './posts';
+import {
+  formatDate,
+  isoDate,
+  kindLabel,
+  kindUrl,
+  postIsDraft,
+  postKind,
+  postProject,
+  postUrl,
+  projectUrl,
+  tagUrl,
+  type Post,
+} from './posts';
 
 interface Props {
   posts: Post[];
@@ -10,18 +22,32 @@ const { posts } = Astro.props;
   <p class="empty">아직 글이 없습니다.</p>
 ) : (
   <ol class="post-list">
-    {posts.map((post) => (
-      <li class="post-item">
-        <time datetime={isoDate(post.data.date)}>{formatDate(post.data.date)}</time>
-        {postIsDraft(post) && <span class="draft-label">초안</span>}
-        <h2><a href={postUrl(post)}>{post.data.title}</a></h2>
-        <p>{post.data.description}</p>
-        {post.data.tags.length > 0 && (
-          <ul class="tag-list" aria-label="태그">
-            {post.data.tags.map((tag) => <li><a href={tagUrl(tag)}>#{tag}</a></li>)}
-          </ul>
-        )}
-      </li>
-    ))}
+    {posts.map((post) => {
+      const kind = postKind(post);
+      const project = postProject(post);
+      return (
+        <li class="post-item">
+          <div class="post-item-meta">
+            <a class:list={['kind-label', { 'kind-label--project': kind === 'project' }]} href={kindUrl(kind)}>{kindLabel(kind)}</a>
+            <span class="meta-sep" aria-hidden="true">·</span>
+            <time datetime={isoDate(post.data.date)}>{formatDate(post.data.date)}</time>
+            {project && (
+              <>
+                <span class="meta-sep" aria-hidden="true">·</span>
+                <a class="project-link" href={projectUrl(project)}>{project}</a>
+              </>
+            )}
+            {postIsDraft(post) && <span class="draft-label">초안</span>}
+          </div>
+          <h2><a href={postUrl(post)}>{post.data.title}</a></h2>
+          <p>{post.data.description}</p>
+          {post.data.tags.length > 0 && (
+            <ul class="tag-list" aria-label="태그">
+              {post.data.tags.map((tag) => <li><a href={tagUrl(tag)}>#{tag}</a></li>)}
+            </ul>
+          )}
+        </li>
+      );
+    })}
   </ol>
 )}
