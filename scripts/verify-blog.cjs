@@ -37,7 +37,9 @@ function shotName(url, width) {
     const tagLinks = await page.$$eval('.tag-list a', (links) => [...new Set(links.map((a) => a.href))]);
     assert(postLinks.length > 0, 'the list shows no posts');
     const moreLinks = await page.$$eval('.more-tags a', (links) => links.map((a) => a.href));
-    const pages = [home, ...postLinks, ...tagLinks, ...moreLinks];
+    const kindLinks = await page.$$eval('.kind-filter a', (links) => [...new Set(links.map((a) => a.href))]);
+    const projectLinks = await page.$$eval('.project-link', (links) => [...new Set(links.map((a) => a.href))]);
+    const pages = [...new Set([home, ...kindLinks, ...projectLinks, ...postLinks, ...tagLinks, ...moreLinks])];
 
     for (const url of pages) {
       for (const width of [1440, 375]) {
@@ -84,8 +86,14 @@ function shotName(url, width) {
     const search = dev ? null : await checkSearch(page, home, output);
 
     // Feeds and the not-found page.
-    for (const path of dev ? ['rss.xml'] : ['rss.xml', 'sitemap-index.xml']) {
-      assert.equal((await page.goto(`${home}${path}`)).status(), 200, path);
+    for (const path of dev ? ['rss.xml', 'portfolio-feed.json'] : ['rss.xml', 'portfolio-feed.json', 'sitemap-index.xml']) {
+      const feedResponse = await page.goto(`${home}${path}`);
+      assert.equal(feedResponse.status(), 200, path);
+      if (path === 'portfolio-feed.json') {
+        const payload = JSON.parse(await feedResponse.text());
+        assert.equal(payload.version, 1);
+        assert(Array.isArray(payload.posts));
+      }
     }
     assert.equal((await page.goto(`${home}no-such-post/`)).status(), 404);
 

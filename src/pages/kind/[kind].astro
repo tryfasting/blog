@@ -1,0 +1,45 @@
+---
+import BlogLayout from '../../blog/BlogLayout.astro';
+import PostList from '../../blog/PostList.astro';
+import { POST_KINDS, getVisiblePosts, kindLabel, kindUrl, postKind, withBase, type Post, type PostKind } from '../../blog/posts';
+
+export async function getStaticPaths() {
+  const allPosts = await getVisiblePosts();
+  return POST_KINDS.map((kind) => ({
+    params: { kind },
+    props: {
+      kind,
+      posts: allPosts.filter((post) => postKind(post) === kind),
+      counts: Object.fromEntries(
+        POST_KINDS.map((k) => [k, allPosts.filter((post) => postKind(post) === k).length]),
+      ) as Record<PostKind, number>,
+      totalCount: allPosts.length,
+    },
+  }));
+}
+
+interface Props {
+  kind: PostKind;
+  posts: Post[];
+  counts: Record<PostKind, number>;
+  totalCount: number;
+}
+const { kind, posts, counts, totalCount } = Astro.props;
+const label = kindLabel(kind);
+---
+<BlogLayout title={label} description={`'${label}' 유형의 글 목록`}>
+  <Fragment slot="hero">
+    <h1>{label}</h1>
+    <p class="hero-description">{posts.length}개의 기록</p>
+    <nav class="kind-filter" aria-label="글 유형 필터">
+      <a href={withBase('/')}>전체 <span class="kind-count">{totalCount}</span></a>
+      {POST_KINDS.map((item) => (
+        <a href={kindUrl(item)} aria-current={item === kind ? 'page' : undefined}>
+          {kindLabel(item)} <span class="kind-count">{counts[item]}</span>
+        </a>
+      ))}
+    </nav>
+  </Fragment>
+  <PostList posts={posts} />
+  <p class="back-link"><a href={withBase('/')}>← 전체 글 목록</a></p>
+</BlogLayout>

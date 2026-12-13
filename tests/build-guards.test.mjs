@@ -18,15 +18,22 @@ const astroCli = join(root, 'node_modules', 'astro', 'bin', 'astro.mjs');
 
 after(() => rmSync(outDir, { recursive: true, force: true }));
 
-function post({ title = 'Guard', date = '2026-01-01', description = 'Guard post.', body = 'Body.', draft = false } = {}) {
-  const lines = [title && `title: ${title}`, `date: ${date}`, `description: ${description}`, draft && 'draft: true'];
+function post({
+  title = 'Guard',
+  date = '2026-01-01',
+  description = 'Guard post.',
+  body = 'Body.',
+  draft = false,
+  extra = [],
+} = {}) {
+  const lines = [title && `title: ${title}`, `date: ${date}`, `description: ${description}`, draft && 'draft: true', ...extra];
   return `---\n${lines.filter(Boolean).join('\n')}\n---\n${body}\n`;
 }
 
-/** Every built HTML and XML file (pages, RSS, sitemap) as one string. */
+/** Every built HTML, XML, and JSON file (pages, RSS, sitemap, portfolio-feed.json) as one string. */
 function builtText() {
   return readdirSync(outDir, { recursive: true })
-    .filter((file) => /\.(html|xml)$/.test(file))
+    .filter((file) => /\.(html|xml|json)$/.test(file))
     .map((file) => readFileSync(join(outDir, file), 'utf8'))
     .join('\n');
 }
@@ -69,6 +76,10 @@ test('drafts and desk/ manuscripts are left out of every built page, the RSS fee
     const built = builtText();
     assert.match(built, /GUARD-PUBLISHED/, 'a published post should still be built');
     assert.doesNotMatch(built, /GUARD-FLAGGED|guard-flagged|GUARD-DESK-MANUSCRIPT|guard-desk-manuscript/);
+    const feed = JSON.parse(readFileSync(join(outDir, 'portfolio-feed.json'), 'utf8'));
+    assert.equal(feed.version, 1);
+    assert.ok(feed.posts.some((entry) => entry.slug === 'guard-published'));
+    assert.ok(!feed.posts.some((entry) => entry.slug === 'guard-flagged' || entry.slug === 'guard-desk-manuscript'));
   } finally {
     rmSync(deskFile, { force: true });
     if (madeDeskDir) rmdirSync(deskDir);
@@ -111,6 +122,16 @@ test('the build fails when the date is not a date', () => {
   assert.equal(failed, true);
   assert.match(output, /InvalidContentEntryDataError/);
   assert.match(output, /date: Expected type/);
+});
+
+test('the build fails on an invalid kind or portfolioProject value', () => {
+  const badKind = buildWith({ '2026-01-01-guard-badkind.md': post({ extra: ['kind: diary'] }) });
+  assert.equal(badKind.failed, true);
+  assert.match(badKind.output, /InvalidContentEntryDataError/);
+
+  const badProject = buildWith({ '2026-01-01-guard-badproj.md': post({ extra: ['portfolioProject: Zero_Sub'] }) });
+  assert.equal(badProject.failed, true);
+  assert.match(badProject.output, /InvalidContentEntryDataError/);
 });
 
 test('the build fails when a linked image does not exist', () => {

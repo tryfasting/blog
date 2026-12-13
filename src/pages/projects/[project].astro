@@ -1,0 +1,38 @@
+---
+import BlogLayout from '../../blog/BlogLayout.astro';
+import PostList from '../../blog/PostList.astro';
+import { getVisiblePosts, portfolioAnchorUrl, postProject, withBase, type Post } from '../../blog/posts';
+
+export async function getStaticPaths() {
+  const posts = await getVisiblePosts();
+  const byProject = new Map<string, Post[]>();
+  for (const post of posts) {
+    const project = postProject(post);
+    if (!project) continue;
+    const list = byProject.get(project) ?? [];
+    list.push(post);
+    byProject.set(project, list);
+  }
+  return [...byProject].map(([project, group]) => ({
+    params: { project },
+    props: { project, posts: group },
+  }));
+}
+
+interface Props {
+  project: string;
+  posts: Post[];
+}
+const { project, posts } = Astro.props;
+---
+<BlogLayout title={project} description={`'${project}' 프로젝트·학습과 연결된 기록 목록`}>
+  <Fragment slot="hero">
+    <h1>{project}</h1>
+    <p class="hero-description">연결된 기록 {posts.length}개</p>
+    <p class="hero-links">
+      <a href={portfolioAnchorUrl(project)}>포트폴리오에서 프로젝트 보기 →</a>
+    </p>
+  </Fragment>
+  <PostList posts={posts} />
+  <p class="back-link"><a href={withBase('/')}>← 전체 글 목록</a></p>
+</BlogLayout>
